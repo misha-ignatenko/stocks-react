@@ -71,12 +71,23 @@ function AverageAndWeightedRatings({
                         !err1 &&
                         !err2
                     ) {
+                        // prices only go back a few years, so start at the later of
+                        // the first rating change and the first available price
+                        const firstPriceDate = _.pluck(
+                            pricesResult,
+                            "dateString",
+                        ).sort()[0];
+                        const startDate =
+                            earliestChange > firstPriceDate
+                                ? earliestChange
+                                : firstPriceDate;
                         const rollingPx = Utils.stockPrices.getSimpleRollingPx(
                             pricesResult,
-                            earliestChange,
+                            startDate,
                             pxRollingDays,
+                            false,
                         );
-                        setAvgRatingStartDate(earliestChange);
+                        setAvgRatingStartDate(startDate);
                         setAllStockPrices(pricesResult);
                         setSimpleRollingPx(rollingPx);
                     } else {
@@ -172,7 +183,9 @@ function AverageAndWeightedRatings({
         setAvgRatingEndDate(newDate);
     };
 
-    const graphData = useTracker(() => {
+    // Reactive inputs: wait for prices, rating changes and their rating scales,
+    // then return the start date to use (null until everything is ready)
+    const graphStartDate = useTracker(() => {
         if (
             !allStockPrices ||
             !settings ||
@@ -196,21 +209,7 @@ function AverageAndWeightedRatings({
             return null;
         }
 
-        // Check for missing adjClose
-        const pricesWithNoAdjClose = _.filter(
-            allStockPrices,
-            (price) => !price["adjClose"],
-        );
-        if (pricesWithNoAdjClose.length > 0) {
-            console.log(
-                "ERROR, these price dates do not have adjClose: ",
-                _.pluck(pricesWithNoAdjClose, "dateString"),
-            );
-        }
-
-        const currentUser = Meteor.user();
-
-        const startDateForSubscription = currentUser
+        const startDateForSubscription = Meteor.user()
             ? avgRatingStartDate
             : moment(new Date().toISOString())
                   .subtract(
@@ -220,136 +219,7 @@ function AverageAndWeightedRatings({
                   )
                   .format(Utils.dateFormat);
 
-        const allAvailablePricesForSymbol = {
-            symbol,
-            historicalData: allStockPrices,
-        };
-
-        const filteredPrices = Utils.stockPrices.getPricesBetween(
-            allAvailablePricesForSymbol.historicalData,
-            startDateForSubscription,
-            avgRatingEndDate,
-        );
-
-        const result = {
-            ...allAvailablePricesForSymbol,
-            historicalData: filteredPrices,
-        };
-
-        // Generate ratings series
-        const averageAnalystRatingSeries =
-            Utils.ratingChanges.generateAverageAnalystRatingTimeSeries(
-                symbol,
-                startDateForSubscription,
-                avgRatingEndDate,
-                ratingChanges,
-            );
-
-        const avgRatingsSeriesEveryDay =
-            Utils.ratingChanges.generateAverageAnalystRatingTimeSeriesEveryDay(
-                averageAnalystRatingSeries,
-                result.historicalData,
-            );
-
-        // Add debugging
-        console.log("avgRatingsSeriesEveryDay:", avgRatingsSeriesEveryDay);
-
-        const weightedRatingsResult =
-            Utils.ratingChanges.generateWeightedAnalystRatingsTimeSeriesEveryDay(
-                avgRatingsSeriesEveryDay,
-                startDateForSubscription,
-                avgRatingEndDate,
-                result.historicalData,
-                priceReactionDelayDays,
-                "adjClose",
-                pctDownPerDay,
-                pctUpPerDay,
-                Math.pow(10, stepSizePow),
-                regrIterNum,
-            );
-
-        // Update regression weights in state (outside of useTracker)
-        if (weightedRatingsResult?.weights !== regrWeights) {
-            setRegrWeights(weightedRatingsResult.weights);
-        }
-
-        const weightedRatingsSeriesEveryDay = weightedRatingsResult.ratings;
-
-        const predictionsBasedOnAvgRatings =
-            Utils.ratingChanges.predictionsBasedOnRatings(
-                _.map(avgRatingsSeriesEveryDay, (obj) => ({
-                    date: obj.date,
-                    rating: obj.avg,
-                    dateString: obj.date.toISOString().substring(0, 10),
-                })),
-                result.historicalData,
-                "adjClose",
-                simpleRollingPx,
-                0,
-                120,
-                60,
-                pctDownPerDay,
-                pctUpPerDay,
-            );
-
-        const predictionsBasedOnWeightedRatings =
-            Utils.ratingChanges.predictionsBasedOnRatings(
-                _.map(weightedRatingsSeriesEveryDay, (obj) => ({
-                    date: obj.date,
-                    rating: obj.weightedRating,
-                    dateString: obj.date.toISOString().substring(0, 10),
-                })),
-                result.historicalData,
-                "adjClose",
-                simpleRollingPx,
-                0,
-                120,
-                60,
-                pctDownPerDay,
-                pctUpPerDay,
-            );
-
-        let objToGraph = { ...result };
-
-        if (showAvgRatings && showWeightedRating) {
-            objToGraph = {
-                ...objToGraph,
-                avgAnalystRatingsEveryDay: avgRatingsSeriesEveryDay,
-                weightedAnalystRatingsEveryDay: weightedRatingsSeriesEveryDay,
-                predictionsBasedOnWeightedRatings,
-                predictionsBasedOnAvgRatings,
-            };
-        } else if (showAvgRatings) {
-            objToGraph = {
-                ...objToGraph,
-                avgAnalystRatingsEveryDay: avgRatingsSeriesEveryDay,
-                predictionsBasedOnAvgRatings,
-            };
-        } else if (showWeightedRating) {
-            objToGraph = {
-                ...objToGraph,
-                weightedAnalystRatingsEveryDay: weightedRatingsSeriesEveryDay,
-                predictionsBasedOnWeightedRatings,
-            };
-        }
-
-        // Add more debugging
-        console.log("objToGraph:", objToGraph);
-        console.log(
-            "objToGraph.avgAnalystRatingsEveryDay:",
-            objToGraph.avgAnalystRatingsEveryDay,
-        );
-
-        return {
-            stocksToGraphObjs: [JSON.parse(JSON.stringify(objToGraph))],
-            stockPrices: filteredPrices,
-            ratingScales: RatingScales.find().fetch(),
-            allGraphData: {
-                ...result,
-                avgAnalystRatingsEveryDay: avgRatingsSeriesEveryDay,
-                weightedAnalystRatingsEveryDay: weightedRatingsSeriesEveryDay,
-            },
-        };
+        return startDateForSubscription;
     }, [
         allStockPrices,
         settings,
@@ -357,6 +227,137 @@ function AverageAndWeightedRatings({
         avgRatingEndDate,
         ratingChanges,
         ratingChangesLoading,
+        symbol,
+    ]);
+
+    // generateAverageAnalystRatingTimeSeries is async, so the graph data is
+    // computed in an effect rather than inside useTracker
+    const [graphData, setGraphData] = useState(null);
+    useEffect(() => {
+        if (!graphStartDate) {
+            setGraphData(null);
+            return;
+        }
+        let cancelled = false;
+
+        const buildGraphData = async () => {
+            const startDateForSubscription = graphStartDate;
+
+            // Check for missing adjClose
+            const pricesWithNoAdjClose = _.filter(
+                allStockPrices,
+                (price) => !price["adjClose"],
+            );
+            if (pricesWithNoAdjClose.length > 0) {
+                console.log(
+                    "ERROR, these price dates do not have adjClose: ",
+                    _.pluck(pricesWithNoAdjClose, "dateString"),
+                );
+            }
+
+            const filteredPrices = Utils.stockPrices.getPricesBetween(
+                allStockPrices,
+                startDateForSubscription,
+                avgRatingEndDate,
+            );
+            const result = {
+                symbol,
+                historicalData: filteredPrices,
+            };
+
+            const averageAnalystRatingSeries =
+                await Utils.ratingChanges.generateAverageAnalystRatingTimeSeries(
+                    symbol,
+                    startDateForSubscription,
+                    avgRatingEndDate,
+                    ratingChanges,
+                );
+            if (cancelled) return;
+
+            const avgRatingsSeriesEveryDay =
+                Utils.ratingChanges.generateAverageAnalystRatingTimeSeriesEveryDay(
+                    averageAnalystRatingSeries,
+                    result.historicalData,
+                );
+
+            const weightedRatingsResult =
+                Utils.ratingChanges.generateWeightedAnalystRatingsTimeSeriesEveryDay(
+                    avgRatingsSeriesEveryDay,
+                    startDateForSubscription,
+                    avgRatingEndDate,
+                    result.historicalData,
+                    priceReactionDelayDays,
+                    "adjClose",
+                    pctDownPerDay,
+                    pctUpPerDay,
+                    Math.pow(10, stepSizePow),
+                    regrIterNum,
+                );
+            const weightedRatingsSeriesEveryDay =
+                weightedRatingsResult.ratings || [];
+
+            const predictionsFor = (series, ratingKey) =>
+                series.length > 0
+                    ? Utils.ratingChanges.predictionsBasedOnRatings(
+                          _.map(series, (obj) => ({
+                              date: obj.date,
+                              rating: obj[ratingKey],
+                              dateString: obj.dateString,
+                          })),
+                          result.historicalData,
+                          "adjClose",
+                          simpleRollingPx,
+                          0,
+                          120,
+                          60,
+                          pctDownPerDay,
+                          pctUpPerDay,
+                      )
+                    : [];
+            const predictionsBasedOnAvgRatings = predictionsFor(
+                avgRatingsSeriesEveryDay,
+                "avg",
+            );
+            const predictionsBasedOnWeightedRatings = predictionsFor(
+                weightedRatingsSeriesEveryDay,
+                "weightedRating",
+            );
+
+            let objToGraph = { ...result };
+            if (showAvgRatings) {
+                objToGraph = {
+                    ...objToGraph,
+                    avgAnalystRatingsEveryDay: avgRatingsSeriesEveryDay,
+                    predictionsBasedOnAvgRatings,
+                };
+            }
+            if (showWeightedRating) {
+                objToGraph = {
+                    ...objToGraph,
+                    weightedAnalystRatingsEveryDay:
+                        weightedRatingsSeriesEveryDay,
+                    predictionsBasedOnWeightedRatings,
+                };
+            }
+
+            setRegrWeights(weightedRatingsResult.weights);
+            setGraphData({
+                stocksToGraphObjs: [JSON.parse(JSON.stringify(objToGraph))],
+            });
+        };
+
+        buildGraphData().catch((err) => {
+            console.log("error building ratings graph", err);
+            if (!cancelled) setGraphData(null);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        graphStartDate,
+        allStockPrices,
+        avgRatingEndDate,
+        ratingChanges,
         symbol,
         priceReactionDelayDays,
         pctDownPerDay,
