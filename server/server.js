@@ -15,6 +15,7 @@ import {
 } from "../lib/collections";
 import { Permissions } from "../lib/permissions";
 import { Utils } from "../lib/utils";
+import { FirmScoring } from "../lib/firm-scoring";
 import { ServerUtils, yahooFinance } from "./utils";
 
 const dateStringSortDesc = { dateString: -1 };
@@ -323,268 +324,81 @@ Meteor.methods({
             maxRatingChangeDate,
             priceCheckDate,
         );
-
-        // step 1. get all rating changes for symbol up to maxRatingChangeDate
-        var _ratingChangesForRegr = await RatingChanges.find(
-            { symbol: symbol, dateString: { $lte: maxRatingChangeDate } },
-            { sort: { dateString: 1 } },
-        ).fetchAsync();
-
-        // step 2. get all stock prices for symbol between earliest rating change's closest prior business day and maxRatingChangeDate
-        //moment().toISOString().substring(10,24)
-        var _regrStart = await Utils.getClosestPreviousWeekDayDateByCutoffTime(
-            moment(
-                _ratingChangesForRegr[0].dateString +
-                    moment().toISOString().substring(10, 24),
-            ).tz("America/New_York"),
-        );
-        var _regrEnd = maxRatingChangeDate;
-        var _allPrices = await ServerUtils.prices.getAllPrices(symbol);
-        var _pricesForRegr = Utils.stockPrices.getPricesBetween(
-            _allPrices,
-            _regrStart,
-            _regrEnd,
-        );
-
-        // step 3. check that have all the needed prices in date range
-        var _availablePricesStart = _pricesForRegr[0].dateString;
-        var _availablePricesEnd = _.last(_pricesForRegr).dateString;
-        if (
-            _regrStart === _availablePricesStart &&
-            _regrEnd === _availablePricesEnd
-        ) {
-            const ratingChanges = await RatingChanges.find({
-                symbol,
-            }).fetchAsync();
-            var _averageAnalystRatingSeries =
-                await Utils.ratingChanges.generateAverageAnalystRatingTimeSeries(
-                    symbol,
-                    _regrStart,
-                    _regrEnd,
-                    ratingChanges,
-                );
-            var _avgRatingsSeriesEveryDay =
-                Utils.ratingChanges.generateAverageAnalystRatingTimeSeriesEveryDay(
-                    _averageAnalystRatingSeries,
-                    _pricesForRegr,
-                );
-
-            var _priceReactionDelayInDays = 0;
-            var pctDownPerDay = 0.5;
-            var pctUpPerDay = 0.5;
-            var stepSizePow = 0;
-            var regrIterNum = 1000;
-            var _rollingNum = 50;
-            var _rollingPx = Utils.stockPrices.getSimpleRollingPx(
-                _allPrices,
-                _regrStart,
-                _rollingNum,
-            );
-            var _rollingPxEnd = Utils.stockPrices.getSimpleRollingPx(
-                _allPrices,
-                _regrEnd,
-                _rollingNum,
-            );
-            var _rollingPriceCheck = Utils.stockPrices.getSimpleRollingPx(
-                _allPrices,
-                priceCheckDate,
-                _rollingNum,
-            );
-            console.log(
-                "START AND END: ",
-                _regrStart,
-                _regrEnd,
-                priceCheckDate,
-            );
-            var _weightedRatingsSeriesEveryDay =
-                Utils.ratingChanges.generateWeightedAnalystRatingsTimeSeriesEveryDay(
-                    _avgRatingsSeriesEveryDay,
-                    _regrStart,
-                    _regrEnd,
-                    _pricesForRegr,
-                    _priceReactionDelayInDays,
-                    "adjClose",
-                    pctDownPerDay,
-                    pctUpPerDay,
-                    Math.pow(10, stepSizePow),
-                    regrIterNum,
-                );
-            _weightedRatingsSeriesEveryDay =
-                _weightedRatingsSeriesEveryDay.ratings;
-
-            // step 5. get all future prices
-            var _futurePrices = Utils.stockPrices.getPricesBetween(
-                _allPrices,
-                _regrEnd,
-                priceCheckDate,
-            );
-            console.log("length 1: ", _futurePrices.length);
-
-            // step 6. make sure all the needed future prices are in the db
-            if (
-                _futurePrices[0].dateString !== _regrEnd ||
-                _.last(_futurePrices).dateString !== priceCheckDate
-            ) {
-                throw new Meteor.Error(
-                    "make sure there are prices for " +
-                        symbol +
-                        " from " +
-                        _regrEnd +
-                        " to " +
-                        priceCheckDate,
-                );
-            }
-
-            // step 7.1: project last item in _avgRatingsSeriesEveryDay to all future prices
-            var _lastAvg = _.last(_avgRatingsSeriesEveryDay);
-
-            // step 8.1: project last item in _weightedRatingsSeriesEveryDay to all future prices
-            var _lastWgt = _.last(_weightedRatingsSeriesEveryDay);
-
-            // figure out the same but if predictions were based on the entire date range (regr + future)
-            // step 5*. get all prices
-            var _regrAndFuturePrices = Utils.stockPrices.getPricesBetween(
-                _allPrices,
-                _regrStart,
-                priceCheckDate,
-            );
-            console.log("length 2: ", _regrAndFuturePrices.length);
-
-            // step 6*. make sure have all the needed prices
-            if (
-                _regrAndFuturePrices[0].dateString !== _regrStart ||
-                _.last(_regrAndFuturePrices).dateString !== priceCheckDate
-            ) {
-                throw new Meteor.Error(
-                    "make sure there are prices for " +
-                        symbol +
-                        " from " +
-                        _regrStart +
-                        " to " +
-                        priceCheckDate,
-                );
-            }
-
-            // step 8.1*. project all prices onto daily WGT rating series (copy over all existing _weightedRatingsSeriesEveryDay
-            // and copy over the last item from _weightedRatingsSeriesEveryDay to all the remaining future days
-            var _regrAndFutureWgtRatingsEveryDay = _.map(
-                _regrAndFuturePrices,
-                function (p, idx) {
-                    if (p.dateString > _lastWgt.dateString) {
-                        // just copy over the last wgt rating
-                        return {
-                            date: p.date,
-                            rating: _lastWgt.weightedRating,
-                            dateString: p.dateString,
-                        };
-                    } else {
-                        // copy over historical daily wgt rating from regression
-                        var _w = _weightedRatingsSeriesEveryDay[idx];
-                        if (p.dateString !== _w.dateString) {
-                            throw new Meteor.Error(
-                                "error while projecting daily weighted ratings into the future: " +
-                                    p.dateString +
-                                    " " +
-                                    _w.dateString,
-                            );
-                        }
-
-                        return {
-                            date: p.date,
-                            rating: _w.weightedRating,
-                            dateString: p.dateString,
-                        };
-                    }
-                },
-            );
-
-            // step 8.2*. get predictions based on ALL daily wgt ratings from regression AND future.
-            var _predictOnWgtRegrAndFut =
-                Utils.ratingChanges.predictionsBasedOnRatings(
-                    _regrAndFutureWgtRatingsEveryDay,
-                    _regrAndFuturePrices,
-                    "adjClose",
-                    _rollingPx,
-                    0,
-                    120,
-                    60,
-                    pctDownPerDay,
-                    pctUpPerDay,
-                );
-
-            // step 9.1*. project all prices onto daily AVG rating series
-            var _regrAndFutureAvgRatingsEveryDay = _.map(
-                _regrAndFuturePrices,
-                function (p, idx) {
-                    if (p.dateString > _lastAvg.dateString) {
-                        // just copy over the last avg rating
-                        return {
-                            date: p.date,
-                            rating: _lastAvg.avg,
-                            dateString: p.dateString,
-                        };
-                    } else {
-                        // copy over historical daily avg rating from regression
-                        var _a = _avgRatingsSeriesEveryDay[idx];
-                        if (p.dateString !== _a.dateString) {
-                            throw new Meteor.Error(
-                                "error while projecting daily weighted ratings into the future: " +
-                                    p.dateString +
-                                    " " +
-                                    _a.dateString,
-                            );
-                        }
-
-                        return {
-                            date: p.date,
-                            rating: _a.avg,
-                            dateString: p.dateString,
-                        };
-                    }
-                },
-            );
-
-            // step 9.2*. get predictions based on ALL daily avg ratings from regression AND future.
-            var _predictOnAvgRegrAndFut =
-                Utils.ratingChanges.predictionsBasedOnRatings(
-                    _regrAndFutureAvgRatingsEveryDay,
-                    _regrAndFuturePrices,
-                    "adjClose",
-                    _rollingPx,
-                    0,
-                    120,
-                    60,
-                    pctDownPerDay,
-                    pctUpPerDay,
-                );
-
-            return {
-                avgRatingsExtended: _regrAndFutureAvgRatingsEveryDay,
-                wgtRatingsExtended: _regrAndFutureWgtRatingsEveryDay,
-                px: _regrAndFuturePrices,
-                altAvg: _predictOnAvgRegrAndFut,
-                altWgt: _predictOnWgtRegrAndFut,
-                actualStart: _.first(_futurePrices),
-                actualEnd: _.last(_futurePrices),
-                earliestRatingChangeDate: _ratingChangesForRegr[0]?.dateString,
-                latestRatingChangeDate: _.last(_ratingChangesForRegr)
-                    ?.dateString,
-                avgRatingsDaily: _avgRatingsSeriesEveryDay,
-                wgtRatingsDaily: _weightedRatingsSeriesEveryDay,
-                rollingRegrStart: _rollingPx,
-                rollingRegrEnd: _rollingPxEnd,
-                rollingPriceCheck: _rollingPriceCheck,
-                regrStartDate: _regrStart,
-            };
-        } else {
-            console.log(
-                "mismatch with prices history: ",
-                _regrStart,
-                _availablePricesStart,
-                _regrEnd,
-                _availablePricesEnd,
+        if (maxRatingChangeDate >= priceCheckDate) {
+            throw new Meteor.Error(
+                "the training end date must be before the price check date",
             );
         }
+
+        const ratingChanges = await RatingChanges.find(
+            { symbol, dateString: { $lte: priceCheckDate } },
+            { sort: { dateString: 1 } },
+        ).fetchAsync();
+        if (ratingChanges.length === 0) {
+            throw new Meteor.Error("no rating changes for " + symbol);
+        }
+        const firstRatingChangeDate = ratingChanges[0].dateString;
+        if (firstRatingChangeDate >= maxRatingChangeDate) {
+            throw new Meteor.Error(
+                `the first rating change for ${symbol} is on ${firstRatingChangeDate}, after the training end date`,
+            );
+        }
+
+        const ratingScales =
+            await Utils.ratingChanges.getRatingScalesForRatingChanges(
+                ratingChanges,
+            );
+        const ratingValues = new Map(
+            ratingScales.map((scale) => [scale._id, scale.universalScaleValue]),
+        );
+
+        const prices = Utils.stockPrices.getPricesBetween(
+            await ServerUtils.prices.getAllPrices(symbol),
+            firstRatingChangeDate,
+            priceCheckDate,
+        );
+        const hasPriceOn = (dateString) =>
+            prices.some((p) => p.dateString === dateString);
+        if (!hasPriceOn(maxRatingChangeDate) || !hasPriceOn(priceCheckDate)) {
+            throw new Meteor.Error(
+                `make sure there are prices for ${symbol} on ${maxRatingChangeDate} and ${priceCheckDate}`,
+            );
+        }
+
+        const benchmarkSymbol = "SPY";
+        const benchmarkPrices = Utils.stockPrices.getPricesBetween(
+            await ServerUtils.prices.getAllPrices(benchmarkSymbol),
+            firstRatingChangeDate,
+            priceCheckDate,
+        );
+
+        const result = FirmScoring.analyzeFirmRatings({
+            prices,
+            benchmarkPrices,
+            ratingChanges,
+            ratingValues,
+            trainEndDate: maxRatingChangeDate,
+        });
+
+        const firmNames = new Map(
+            (
+                await ResearchCompanies.find(
+                    { _id: { $in: _.pluck(result.firms, "researchFirmId") } },
+                    { fields: { name: 1 } },
+                ).fetchAsync()
+            ).map((firm) => [firm._id, firm.name]),
+        );
+        result.firms.forEach((firm) => {
+            firm.name =
+                firmNames.get(firm.researchFirmId) || firm.researchFirmId;
+        });
+
+        return {
+            ...result,
+            symbol,
+            benchmarkSymbol: result.usesBenchmark ? benchmarkSymbol : null,
+            px: prices,
+        };
     },
 
     async getEarningsAnalysis(options) {

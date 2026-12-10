@@ -1,31 +1,32 @@
 import React, { useState, useEffect } from "react";
 import { useTracker } from "meteor/react-meteor-data";
 import moment from "moment-timezone";
-import _ from "underscore";
 import { Meteor } from "meteor/meteor";
 import { Settings } from "../../../lib/collections.js";
 import { Utils } from "../../../lib/utils.js";
 
 import StocksGraph from "../StocksGraph.jsx";
 
+const fmt = (value, digits = 2) =>
+    value === null || value === undefined ? "–" : value.toFixed(digits);
+
 function RegressionPerformance({ symbol }) {
     const [regressionPerformance, setRegressionPerformance] =
         useState(undefined);
-    const [rollingNum] = useState(50);
+    const [error, setError] = useState(undefined);
 
-    // Get settings
     const { settings } = useTracker(() => {
         return {
             settings: Settings.findOne(),
         };
     }, []);
 
-    // Load regression performance when symbol or settings change
     useEffect(() => {
         if (!settings || !symbol) return;
 
         const loadRegressionPerformance = async () => {
-            console.log("mounting", symbol);
+            setRegressionPerformance(undefined);
+            setError(undefined);
 
             const maxDateForRatingChanges =
                 await Utils.getClosestPreviousWeekDayDateByCutoffTime(
@@ -42,6 +43,7 @@ function RegressionPerformance({ symbol }) {
                 (err, res) => {
                     if (err) {
                         console.log(err);
+                        setError(err.reason || err.message);
                     } else {
                         setRegressionPerformance(res);
                     }
@@ -52,177 +54,128 @@ function RegressionPerformance({ symbol }) {
         loadRegressionPerformance();
     }, [symbol, settings]);
 
-    const pctDiff = (oldVal, newVal) => {
-        return (
-            newVal && oldVal && (((newVal - oldVal) / oldVal) * 100).toFixed(2)
-        );
-    };
-
+    if (error) {
+        return <div className="row">Firm rating scores: {error}</div>;
+    }
     if (!regressionPerformance) {
-        return <div className="row">Regression performance loading...</div>;
+        return <div className="row">Firm rating scores loading...</div>;
     }
 
     const data = regressionPerformance;
-    const altAvg = data.altAvg;
-    const altWgt = data.altWgt;
-    const regrStartDate = data.regrStartDate;
-    const regrStartPxActual = _.find(
-        data.px,
-        (p) => p.dateString === regrStartDate,
-    )?.adjClose;
-    const actualStartPrice = data.actualStart.adjClose;
-    const actualEndPrice = data.actualEnd.adjClose;
-    const actualPct = (
-        ((actualEndPrice - actualStartPrice) / actualStartPrice) *
-        100
-    ).toFixed(2);
-
-    // Rolling
-    const rollingRegrStart = data.rollingRegrStart.toFixed(2);
-    const rollingRegrEnd = data.rollingRegrEnd.toFixed(2);
-    const rollingPriceCheck = data.rollingPriceCheck.toFixed(2);
-
-    console.log(data);
-
-    // Avg
-    const avgStart =
-        altAvg &&
-        _.find(
-            altAvg,
-            (avgPrediction) =>
-                avgPrediction.dateString === data.actualStart.dateString,
-        )?.price.toFixed(2);
-    const avgEnd = altAvg && altAvg[altAvg.length - 1].price.toFixed(2);
-    const avgPct = altAvg && pctDiff(avgStart, avgEnd);
-
-    // Wgt
-    const altRegrStart =
-        altWgt &&
-        _.find(
-            altWgt,
-            (regrPrediction) =>
-                regrPrediction.dateString === data.actualStart.dateString,
-        )?.price.toFixed(2);
-    const altRegrEnd = altWgt && altWgt[altWgt.length - 1].price.toFixed(2);
-    const altRegrPct = (
-        ((altRegrEnd - actualStartPrice) / actualStartPrice) *
-        100
-    ).toFixed(2);
-    const altRegrPct2 = pctDiff(altRegrStart, altRegrEnd);
+    const versus = data.benchmarkSymbol
+        ? `above ${data.benchmarkSymbol}`
+        : "(no benchmark prices, so raw returns)";
+    const walkForward = data.walkForward;
+    const holdout = data.holdout;
 
     const graphData = [
         {
-            symbol: symbol,
+            symbol,
             historicalData: data.px,
-            avgAnalystRatingsEveryDay: _.map(data.avgRatingsExtended, (r) => ({
-                ...r,
-                avg: r.rating,
-            })),
-            weightedAnalystRatingsEveryDay: _.map(
-                data.wgtRatingsExtended,
-                (r) => ({
-                    ...r,
-                    weightedRating: r.rating,
-                }),
+            avgAnalystRatingsEveryDay: data.daily.filter((d) => d.avg !== null),
+            weightedAnalystRatingsEveryDay: data.daily.filter(
+                (d) => d.weightedRating !== null,
             ),
-            predictionsBasedOnWeightedRatings: altWgt,
-            predictionsBasedOnAvgRatings: altAvg,
         },
     ];
 
     return (
         <div className="row">
-            Regression stats for: {symbol}
+            <h4>Firm rating scores for {symbol}</h4>
             <p>
-                If you ran a regression on <b>{data.actualStart.dateString}</b>{" "}
-                (avg rating{" "}
-                <b>
-                    {data.avgRatingsDaily[
-                        data.avgRatingsDaily.length - 1
-                    ].avg.toFixed(2)}
-                </b>
-                ), weighted rating (calculated via regression) would have been:{" "}
-                <b>
-                    {data.wgtRatingsDaily[
-                        data.wgtRatingsDaily.length - 1
-                    ].weightedRating.toFixed(2)}
-                </b>
-                <br />
-                Based on rating changes from{" "}
-                <b>{data.earliestRatingChangeDate}</b> to{" "}
-                <b>{data.latestRatingChangeDate}</b>.
-                <br />
-                With <b>0.5</b> max downside, <b>0.5</b> max upside per day and{" "}
-                <b>{rollingNum}</b> rolling num, the prices predicted would be
-                as follows:
+                Each firm is scored by the return {versus} from following its
+                rating: long in proportion to how far the rating is above
+                neutral (60), short when below. Scores use{" "}
+                <b>{data.scoredFrom}</b> to <b>{data.trainEndDate}</b>. Weight
+                is the firm&apos;s share of positive t-stats.
             </p>
-            <table>
+            <table className="table table-condensed">
                 <thead>
                     <tr>
-                        <th>type</th>
-                        <th>{regrStartDate}&nbsp;&nbsp;&nbsp;&nbsp;</th>
-                        <th>
-                            {data.actualStart.dateString}
-                            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-                        </th>
-                        <th>
-                            {data.actualEnd.dateString}&nbsp;&nbsp;&nbsp;&nbsp;
-                        </th>
-                        <th>
-                            % up/dn (from {data.actualStart.dateString}
-                            )&nbsp;&nbsp;&nbsp;&nbsp;
-                        </th>
-                        <th>% up/dn (from actual)&nbsp;&nbsp;&nbsp;&nbsp;</th>
-                        <th>% up/dn (from rolling)</th>
+                        <th>firm</th>
+                        <th>rating on {data.trainEndDate}</th>
+                        <th>rating now</th>
+                        <th>days covered</th>
+                        <th>rating changes</th>
+                        <th>annualized return from following (%)</th>
+                        <th>t-stat</th>
+                        <th>weight</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <tr>
-                        <td>actual</td>
-                        <td>{regrStartPxActual}</td>
-                        <td>{actualStartPrice}</td>
-                        <td>{actualEndPrice}</td>
-                        <td>{actualPct}</td>
-                        <td>{pctDiff(actualEndPrice, actualEndPrice)}</td>
-                        <td>{pctDiff(rollingPriceCheck, actualEndPrice)}</td>
-                    </tr>
-                    <tr>
-                        <td>rolling price ({rollingNum})</td>
-                        <td>{rollingRegrStart}</td>
-                        <td>{rollingRegrEnd}</td>
-                        <td>{rollingPriceCheck}</td>
-                        <td>{pctDiff(rollingRegrEnd, rollingPriceCheck)}</td>
-                        <td>{pctDiff(actualEndPrice, rollingPriceCheck)}</td>
-                        <td>{pctDiff(rollingPriceCheck, rollingPriceCheck)}</td>
-                    </tr>
-                    <tr>
-                        <td>avg ratings&nbsp;&nbsp;&nbsp;&nbsp;</td>
-                        <td>{rollingRegrStart}</td>
-                        <td>{avgStart}</td>
-                        <td>{avgEnd}</td>
-                        <td>{avgPct}</td>
-                        <td>
-                            <b>{pctDiff(actualEndPrice, avgEnd)}</b>
-                        </td>
-                        <td>
-                            <b>{pctDiff(rollingPriceCheck, avgEnd)}</b>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td>wgt ratings</td>
-                        <td>{rollingRegrStart}</td>
-                        <td>{altRegrStart}</td>
-                        <td>{altRegrEnd}</td>
-                        <td>{altRegrPct2}</td>
-                        <td>
-                            <b>{pctDiff(actualEndPrice, altRegrEnd)}</b>
-                        </td>
-                        <td>
-                            <b>{pctDiff(rollingPriceCheck, altRegrEnd)}</b>
-                        </td>
-                    </tr>
+                    {data.firms.map((firm) => (
+                        <tr key={firm.researchFirmId}>
+                            <td>{firm.name}</td>
+                            <td>{fmt(firm.ratingAtTrainEnd, 0)}</td>
+                            <td>{fmt(firm.ratingNow, 0)}</td>
+                            <td>{firm.daysCovered}</td>
+                            <td>{firm.ratingChanges}</td>
+                            <td>{fmt(firm.annualizedExcessReturn * 100)}</td>
+                            <td>{fmt(firm.tStat)}</td>
+                            <td>
+                                <b>{fmt(firm.weight * 100, 1)}%</b>
+                            </td>
+                        </tr>
+                    ))}
                 </tbody>
             </table>
+
+            <h5>Walk-forward test</h5>
+            {walkForward ? (
+                <p>
+                    From <b>{walkForward.startDate}</b> to{" "}
+                    <b>{walkForward.endDate}</b>, firms were re-scored every
+                    month using only earlier data, and the weighted rating was
+                    followed until the next re-score ({walkForward.periods}{" "}
+                    periods). Annualized return {versus}: weighted{" "}
+                    <b>{fmt(walkForward.weightedAnnualizedPct)}%</b> vs average{" "}
+                    <b>{fmt(walkForward.averageAnnualizedPct)}%</b>. Weighted
+                    beat average in{" "}
+                    <b>{fmt(walkForward.weightedBeatAveragePct, 0)}%</b> of
+                    periods where they differed (t-stat of the difference:{" "}
+                    {fmt(walkForward.differenceTStat)}).
+                </p>
+            ) : (
+                <p>Not enough history before {data.trainEndDate}.</p>
+            )}
+
+            <h5>Held-out period</h5>
+            {holdout && (
+                <table className="table table-condensed">
+                    <thead>
+                        <tr>
+                            <th>
+                                {holdout.startDate} to {holdout.endDate}
+                            </th>
+                            <th>return (%)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>following weighted rating, {versus}</td>
+                            <td>
+                                <b>{fmt(holdout.weightedPct)}</b>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>following average rating, {versus}</td>
+                            <td>
+                                <b>{fmt(holdout.averagePct)}</b>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td>
+                                holding {symbol}, {versus}
+                            </td>
+                            <td>{fmt(holdout.stockExcessPct)}</td>
+                        </tr>
+                        <tr>
+                            <td>holding {symbol}</td>
+                            <td>{fmt(holdout.stockPct)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            )}
             <div className="col-md-12 individualStockGraph">
                 <StocksGraph stocksToGraphObjects={graphData} />
             </div>
