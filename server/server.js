@@ -372,8 +372,8 @@ Meteor.methods({
             var _priceReactionDelayInDays = 0;
             var pctDownPerDay = 0.5;
             var pctUpPerDay = 0.5;
-            var stepSizePow = -7;
-            var regrIterNum = 30;
+            var stepSizePow = 0;
+            var regrIterNum = 1000;
             var _rollingNum = 50;
             var _rollingPx = Utils.stockPrices.getSimpleRollingPx(
                 _allPrices,

@@ -21,8 +21,8 @@ function AverageAndWeightedRatings({
     const [pxRollingDays] = useState(50);
     const [pctDownPerDay, setPctDownPerDay] = useState(0.5);
     const [pctUpPerDay, setPctUpPerDay] = useState(0.5);
-    const [stepSizePow, setStepSizePow] = useState(-7);
-    const [regrIterNum, setRegrIterNum] = useState(30);
+    const [stepSizePow, setStepSizePow] = useState(0);
+    const [regrIterNum, setRegrIterNum] = useState(1000);
     const [priceReactionDelayDays, setPriceReactionDelayDays] = useState(0);
 
     const [avgRatingStartDate, setAvgRatingStartDate] = useState(undefined);
