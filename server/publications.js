@@ -1,21 +1,11 @@
 import { check } from "meteor/check";
 import { Meteor } from "meteor/meteor";
-import { Settings, RatingScales } from "../lib/collections";
+import { Settings } from "../lib/collections";
 
 Meteor.publish("settings", function () {
     return Settings.find(
         { type: "main" },
         { fields: { type: 1, clientSettings: 1 } },
-    );
-});
-
-// RatingScales publications
-Meteor.publish("specificRatingScales", function (ratingScaleIdsArr) {
-    check(ratingScaleIdsArr, [String]);
-
-    return RatingScales.find(
-        { _id: { $in: ratingScaleIdsArr } },
-        { fields: { _id: 1, universalScaleValue: 1, researchFirmId: 1 } },
     );
 });
 

@@ -1,7 +1,6 @@
 import "bootstrap/dist/css/bootstrap.min.css";
 import { Meteor } from "meteor/meteor";
 import moment from "moment-timezone";
-import _ from "underscore";
 
 Meteor.subscribe("settings");
 
@@ -15,28 +14,6 @@ window.StocksReact = {
             const months = yyyy_mm_dd.substring(5, 7);
             const days = yyyy_mm_dd.substring(8, 10);
             return `${months}/${days}/${years}`;
-        },
-    },
-
-    functions: {
-        getRatingScalesHandleFromAvailableRatingChanges: function (
-            ratingChanges,
-        ) {
-            const uniqOldRatingIds = _.uniq(
-                _.pluck(ratingChanges, "oldRatingId"),
-            );
-            const uniqNewRatingIds = _.uniq(
-                _.pluck(ratingChanges, "newRatingId"),
-            );
-            const allUniqRatingIdsForSubscription = _.union(
-                uniqOldRatingIds,
-                uniqNewRatingIds,
-            );
-
-            return Meteor.subscribe(
-                "specificRatingScales",
-                allUniqRatingIdsForSubscription,
-            );
         },
     },
 

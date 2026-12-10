@@ -2,16 +2,10 @@ import React, { useState } from "react";
 import { useTracker } from "meteor/react-meteor-data";
 import { Meteor } from "meteor/meteor";
 
-import AverageAndWeightedRatings from "./Ratings/AverageAndWeightedRatings.jsx";
+import FirmRatingAccuracy from "./Ratings/FirmRatingAccuracy.jsx";
 
 function IndividualStock() {
-    const [individualStockStartDate, setIndividualStockStartDate] =
-        useState(null);
-    const [individualStockEndDate, setIndividualStockEndDate] = useState(null);
     const [selectedStock, setSelectedStock] = useState(null);
-    const [stocksToGraphObjects, setStocksToGraphObjects] = useState([]);
-    const [showAvgRatings, setShowAvgRatings] = useState(true);
-    const [showWeightedRating, setShowWeightedRating] = useState(true);
     const [searchValue, setSearchValue] = useState("");
 
     const userId = useTracker(() => Meteor.userId(), []);
@@ -23,11 +17,6 @@ function IndividualStock() {
     const clearSelectedStock = () => {
         setSelectedStock(null);
         setSearchValue("");
-    };
-
-    const resetDateRange = () => {
-        setIndividualStockStartDate(null);
-        setIndividualStockEndDate(null);
     };
 
     const selectFirstSearchResult = async (event) => {
@@ -50,11 +39,6 @@ function IndividualStock() {
         }
     };
 
-    const selectTab = (tabId) => {
-        setShowAvgRatings(tabId !== "wgt");
-        setShowWeightedRating(tabId !== "avg");
-    };
-
     if (!userId) {
         return (
             <div className="container">
@@ -62,9 +46,6 @@ function IndividualStock() {
             </div>
         );
     }
-
-    const _b = "btn btn-light";
-    const _ab = "btn btn-light active";
 
     return (
         <div className="container">
@@ -85,58 +66,9 @@ function IndividualStock() {
                     <button onClick={clearSelectedStock}>Clear</button>
                 </div>
             )}
-            <div className="btn-group" role="group" aria-label="...">
-                <button
-                    type="button"
-                    className={showAvgRatings && !showWeightedRating ? _ab : _b}
-                    onClick={() => selectTab("avg")}
-                >
-                    avg only
-                </button>
-                <button
-                    type="button"
-                    className={showAvgRatings && showWeightedRating ? _ab : _b}
-                    onClick={() => selectTab("both")}
-                >
-                    both
-                </button>
-                <button
-                    type="button"
-                    className={!showAvgRatings && showWeightedRating ? _ab : _b}
-                    onClick={() => selectTab("wgt")}
-                >
-                    wgt only
-                </button>
-            </div>
-            {(individualStockStartDate || individualStockEndDate) && (
-                <div>
-                    <button onClick={resetDateRange}>Reset date range</button>
-                </div>
-            )}
-            {individualStockStartDate}
-            {individualStockEndDate}
-            {selectedStock &&
-                individualStockStartDate &&
-                individualStockEndDate && (
-                    <div>
-                        <br />
-                        <br />
-                        <h1>Details for {selectedStock}</h1>
-                        <div className="col-md-12 individualStockGraph">
-                            <StocksGraph
-                                stocksToGraphObjects={stocksToGraphObjects}
-                            />
-                        </div>
-                    </div>
-                )}
             {selectedStock && (
                 <div className="container">
-                    <AverageAndWeightedRatings
-                        earningsReleases={[]}
-                        symbol={selectedStock}
-                        showAvgRatings={showAvgRatings}
-                        showWeightedRating={showWeightedRating}
-                    />
+                    <FirmRatingAccuracy symbol={selectedStock} />
                 </div>
             )}
         </div>

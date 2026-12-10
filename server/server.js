@@ -13,7 +13,6 @@ import {
     Stocks,
     SymbolMappings,
 } from "../lib/collections";
-import { Permissions } from "../lib/permissions";
 import { Utils } from "../lib/utils";
 import { FirmScoring } from "../lib/firm-scoring";
 import { ServerUtils, yahooFinance } from "./utils";
@@ -75,46 +74,6 @@ Meteor.methods({
         };
     },
 
-    async ratingChangesForSymbol(options) {
-        check(options, {
-            symbol: String,
-            startDate: String,
-            endDate: String,
-        });
-        const { symbol, startDate, endDate } = options;
-        console.log("calling ratingChangesForSymbol", options);
-
-        let query = {
-            symbol,
-            $and: [{ dateString: { $gte: startDate, $lte: endDate } }],
-        };
-        if (!(await Permissions.isPremium())) {
-            const lookback = await Utils.getCachedSetting(
-                "clientSettings.upcomingEarningsReleases.numberOfDaysBeforeTodayForRatingChangesPublicationIfNoUser",
-            );
-            const noUserStartDate = moment()
-                .subtract(lookback, "days")
-                .format(YYYY_MM_DD);
-
-            query.$and.push({
-                dateString: { $gte: noUserStartDate },
-            });
-        }
-
-        return await RatingChanges.find(query, {
-            fields: {
-                _id: 1,
-                symbol: 1,
-                date: 1,
-                dateString: 1,
-                oldRatingId: 1,
-                newRatingId: 1,
-                researchFirmId: 1,
-            },
-            sort: { dateString: 1 },
-        }).fetchAsync();
-    },
-
     async getPricesForSymbol(symbol) {
         check(symbol, String);
 
@@ -130,16 +89,6 @@ Meteor.methods({
             `${symbol}_prices_${maxDate}.json`,
             `prices for ${symbol} - ${maxDate}`,
         );
-    },
-
-    async getEarliestRatingChange(symbol) {
-        check(symbol, String);
-
-        const r = await RatingChanges.findOneAsync(
-            { symbol },
-            { sort: { dateString: 1 }, fields: { dateString: 1 } },
-        );
-        return r?.dateString;
     },
 
     async getUpcomingEarningsReleases() {
@@ -309,75 +258,62 @@ Meteor.methods({
         }
     },
 
-    getRegressionPerformance: async function (
-        symbol,
-        maxRatingChangeDate,
-        priceCheckDate,
-    ) {
+    async getFirmRatingAccuracy(symbol) {
         check(symbol, String);
-        check(maxRatingChangeDate, String);
-        check(priceCheckDate, String);
         await ServerUtils.runPremiumCheck(this);
-        console.log(
-            "getRegressionPerformance",
-            symbol,
-            maxRatingChangeDate,
-            priceCheckDate,
-        );
-        if (maxRatingChangeDate >= priceCheckDate) {
-            throw new Meteor.Error(
-                "the training end date must be before the price check date",
-            );
-        }
 
         const ratingChanges = await RatingChanges.find(
-            { symbol, dateString: { $lte: priceCheckDate } },
-            { sort: { dateString: 1 } },
+            { symbol },
+            {
+                fields: {
+                    researchFirmId: 1,
+                    dateString: 1,
+                    oldRatingId: 1,
+                    newRatingId: 1,
+                },
+                sort: { dateString: 1 },
+            },
         ).fetchAsync();
         if (ratingChanges.length === 0) {
             throw new Meteor.Error("no rating changes for " + symbol);
         }
-        const firstRatingChangeDate = ratingChanges[0].dateString;
-        if (firstRatingChangeDate >= maxRatingChangeDate) {
-            throw new Meteor.Error(
-                `the first rating change for ${symbol} is on ${firstRatingChangeDate}, after the training end date`,
-            );
+
+        const allPrices = await ServerUtils.prices.getAllPrices(symbol);
+        if (allPrices.length === 0) {
+            throw new Meteor.Error("no prices for " + symbol);
         }
+        // prices only go back a few years: start at the later of the first
+        // rating change and the first price
+        const firstRatingChangeDate = ratingChanges[0].dateString;
+        const startDate =
+            firstRatingChangeDate > allPrices[0].dateString
+                ? firstRatingChangeDate
+                : allPrices[0].dateString;
+        const endDate = _.last(allPrices).dateString;
+        const prices = Utils.stockPrices.getPricesBetween(
+            allPrices,
+            startDate,
+            endDate,
+        );
+
+        const benchmarkSymbol = "SPY";
+        const benchmarkPrices = Utils.stockPrices.getPricesBetween(
+            await ServerUtils.prices.getAllPrices(benchmarkSymbol),
+            startDate,
+            endDate,
+        );
 
         const ratingScales =
             await Utils.ratingChanges.getRatingScalesForRatingChanges(
                 ratingChanges,
             );
-        const ratingValues = new Map(
-            ratingScales.map((scale) => [scale._id, scale.universalScaleValue]),
-        );
-
-        const prices = Utils.stockPrices.getPricesBetween(
-            await ServerUtils.prices.getAllPrices(symbol),
-            firstRatingChangeDate,
-            priceCheckDate,
-        );
-        const hasPriceOn = (dateString) =>
-            prices.some((p) => p.dateString === dateString);
-        if (!hasPriceOn(maxRatingChangeDate) || !hasPriceOn(priceCheckDate)) {
-            throw new Meteor.Error(
-                `make sure there are prices for ${symbol} on ${maxRatingChangeDate} and ${priceCheckDate}`,
-            );
-        }
-
-        const benchmarkSymbol = "SPY";
-        const benchmarkPrices = Utils.stockPrices.getPricesBetween(
-            await ServerUtils.prices.getAllPrices(benchmarkSymbol),
-            firstRatingChangeDate,
-            priceCheckDate,
-        );
-
-        const result = FirmScoring.analyzeFirmRatings({
+        const result = FirmScoring.scoreFirmCalls({
             prices,
             benchmarkPrices,
             ratingChanges,
-            ratingValues,
-            trainEndDate: maxRatingChangeDate,
+            ratingValues: new Map(
+                ratingScales.map((s) => [s._id, s.universalScaleValue]),
+            ),
         });
 
         const firmNames = new Map(
@@ -397,7 +333,7 @@ Meteor.methods({
             ...result,
             symbol,
             benchmarkSymbol: result.usesBenchmark ? benchmarkSymbol : null,
-            px: prices,
+            prices: prices.map((p) => [p.dateString, p.adjClose]),
         };
     },
 
