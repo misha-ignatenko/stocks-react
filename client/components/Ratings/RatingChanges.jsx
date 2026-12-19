@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback } from "react";
-import _ from "underscore";
 import { NavLink } from "react-router";
 import { Table } from "reactstrap";
 import { Meteor } from "meteor/meteor";
@@ -14,7 +13,6 @@ function RatingChanges() {
     const [symbol, setSymbol] = useState(undefined);
     const [ratingChanges, setRatingChanges] = useState([]);
     const [symbolSearch, setSymbolSearch] = useState("");
-    const [symbolSearchResults, setSymbolSearchResults] = useState([]);
     const [numChanges, setNumChanges] = useState(0);
     const [numFirms, setNumFirms] = useState(0);
 
@@ -45,20 +43,16 @@ function RatingChanges() {
         }
     }, []);
 
-    // Debounced symbol search
-    const onSymbolInput = useCallback(
-        _.debounce(() => {
-            if (!symbolSearch) return;
-
-            Meteor.call("getSimilarSymbols", symbolSearch, (err, results) => {
-                if (!err) setSymbolSearchResults(results);
-            });
-        }, 1000),
-        [symbolSearch],
-    );
-
     const onSymbolInputChange = (event) => {
-        setSymbolSearch(event.target.value);
+        setSymbolSearch(event.target.value.toUpperCase());
+    };
+
+    const onSymbolKeyDown = (event) => {
+        if (event.key !== "Enter") return;
+        const selectedSymbol = symbolSearch.trim();
+        if (!selectedSymbol) return;
+        setSymbol(selectedSymbol);
+        loadRatingChanges(SYMBOL_MODE, selectedSymbol);
     };
 
     const handleSetMode = (event) => {
@@ -76,27 +70,8 @@ function RatingChanges() {
         }
     };
 
-    const setSelectedSymbol = (selectedSymbol) => {
-        setSymbol(selectedSymbol);
-        setSymbolSearchResults([]);
-        loadRatingChanges(SYMBOL_MODE, selectedSymbol);
-    };
-
     const exportCSV = () => {
         Utils.download_table_as_csv("ratingChanges");
-    };
-
-    const renderSearchResults = () => {
-        return symbolSearchResults.map((sym) => (
-            <button
-                type="button"
-                className="btn btn-light"
-                key={sym}
-                onClick={() => setSelectedSymbol(sym)}
-            >
-                {sym}
-            </button>
-        ));
     };
 
     // Initial load
@@ -148,12 +123,12 @@ function RatingChanges() {
                                     <input
                                         className="individualStockSearch"
                                         id="individualStockSearch"
-                                        onKeyDown={onSymbolInput}
+                                        value={symbolSearch}
                                         onChange={onSymbolInputChange}
+                                        onKeyDown={onSymbolKeyDown}
+                                        placeholder="Enter stock symbol"
+                                        autoComplete="off"
                                     />
-                                    <div id="individualStockSearchResults">
-                                        {renderSearchResults()}
-                                    </div>
                                     {symbol && (
                                         <div>Selected symbol: {symbol}</div>
                                     )}

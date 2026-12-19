@@ -915,23 +915,6 @@ Accounts.onCreateUser(function (options, user) {
 });
 
 Meteor.methods({
-    async getSimilarSymbols(symbol) {
-        check(symbol, String);
-
-        if (symbol.length < 1) return [];
-
-        const symbols = await Stocks.find(
-            {
-                _id: { $regex: symbol.toUpperCase() },
-            },
-            {
-                fields: { _id: 1 },
-                limit: 25,
-            },
-        ).fetchAsync();
-        return _.pluck(symbols, "_id");
-    },
-
     async checkIfSymbolExists(symbol) {
         check(symbol, String);
 
