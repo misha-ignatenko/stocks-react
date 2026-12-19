@@ -13,7 +13,6 @@ import {
     MarketCaps,
     ActualEarnings,
 } from "../../lib/collections";
-var _totalMaxGradingValue = 120;
 
 Meteor.methods({
     async importEarningsReleasesFromNasdaq({
@@ -297,9 +296,6 @@ Meteor.methods({
         const dataImportingPermissions = permissions && permissions.dataImports;
         const upgradesDowngradesImportPermission =
             dataImportingPermissions?.includes("canImportUpgradesDowngrades");
-        const ratingScalesImportPermission = dataImportingPermissions?.includes(
-            "canImportRatingScales",
-        );
 
         if (
             importType === "upgrades_downgrades" &&
@@ -523,105 +519,6 @@ Meteor.methods({
                     _.extend({ timeNow: new Date() }, _result),
                 ),
             });
-        } else if (
-            importType === "grading_scales" &&
-            !ratingScalesImportPermission
-        ) {
-            throw new Meteor.Error(
-                "not-authorized",
-                "You do not have permission to import rating scales.",
-            );
-        } else if (importType === "grading_scales") {
-            var _allRatings = importData.thresholdStringsArray;
-            var _researchFirmString = importData.researchFirmString;
-            //get an id of that research company
-            var _researchCompany = await ResearchCompanies.findOneAsync({
-                name: _researchFirmString,
-            });
-            var _researchCompanyId;
-            if (_researchCompany) {
-                _researchCompanyId = _researchCompany._id;
-            } else {
-                _researchCompanyId = await ResearchCompanies.insertAsync({
-                    name: _researchFirmString,
-                });
-            }
-
-            var _noneOfGradingScalesForThisFirmAlreadyExist = true;
-            for (const ratingString of _allRatings) {
-                if (
-                    await RatingScales.findOneAsync({
-                        researchFirmId: _researchCompanyId,
-                        firmRatingFullString: ratingString,
-                    })
-                ) {
-                    _noneOfGradingScalesForThisFirmAlreadyExist = false;
-                }
-            }
-
-            if (_noneOfGradingScalesForThisFirmAlreadyExist) {
-                //now eval approx how many points each and insert into collection.
-                var _valuePerThreshold = Math.round(
-                    _totalMaxGradingValue / _allRatings.length,
-                );
-                for (const [index, value] of _allRatings.entries()) {
-                    await RatingScales.insertAsync({
-                        researchFirmId: _researchCompanyId,
-                        firmRatingFullString: value,
-                        universalScaleValue:
-                            index * _valuePerThreshold +
-                            Math.round(_valuePerThreshold / 2),
-                    });
-                }
-            }
-
-            var _beforeCoverageInitiatedString =
-                importData.beforeCoverageInitiatedString;
-            var _coverageDroppedString = importData.coverageDroppedString;
-            var _coverageTemporarilySuspendedString =
-                importData.coverageTemporarilySuspendedString;
-            if (
-                !(await RatingScales.findOneAsync({
-                    researchFirmId: _researchCompanyId,
-                    firmRatingFullString: _beforeCoverageInitiatedString,
-                    universalScaleValue: "beforeCoverageInitiatedString",
-                }))
-            ) {
-                await RatingScales.insertAsync({
-                    researchFirmId: _researchCompanyId,
-                    firmRatingFullString: _beforeCoverageInitiatedString,
-                    universalScaleValue: "beforeCoverageInitiatedString",
-                });
-            }
-
-            if (
-                !(await RatingScales.findOneAsync({
-                    researchFirmId: _researchCompanyId,
-                    firmRatingFullString: _coverageDroppedString,
-                    universalScaleValue: "coverageDroppedString",
-                }))
-            ) {
-                await RatingScales.insertAsync({
-                    researchFirmId: _researchCompanyId,
-                    firmRatingFullString: _coverageDroppedString,
-                    universalScaleValue: "coverageDroppedString",
-                });
-            }
-
-            if (
-                _coverageTemporarilySuspendedString &&
-                !(await RatingScales.findOneAsync({
-                    researchFirmId: _researchCompanyId,
-                    firmRatingFullString: _coverageTemporarilySuspendedString,
-                    universalScaleValue: "coverageTemporarilySuspendedString",
-                }))
-            ) {
-                await RatingScales.insertAsync({
-                    researchFirmId: _researchCompanyId,
-                    firmRatingFullString: _coverageTemporarilySuspendedString,
-                    universalScaleValue: "coverageTemporarilySuspendedString",
-                });
-            }
         }
 
         return _result;
