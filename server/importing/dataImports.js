@@ -322,7 +322,7 @@ Meteor.methods({
                 var _researchCompany = await ResearchCompanies.findOneAsync({
                     name: importItem.researchFirmString,
                 });
-                var originalCompanyId;
+                let originalCompanyId;
                 var _researchCompanyId;
                 if (_researchCompany) {
                     _researchCompanyId = _researchCompany._id;
@@ -353,8 +353,8 @@ Meteor.methods({
                     firmRatingFullString: importItem.oldRatingString,
                 });
 
-                var _originalOldRatingString;
-                var _originalNewRatingString;
+                let _originalOldRatingString;
+                let _originalNewRatingString;
                 //if any of the two objects not found, try to match it if with a known alternative rating string for that firm
                 if (!_ratingScaleObjectForNew) {
                     var _secondaryNew = await RatingScales.findOneAsync({
