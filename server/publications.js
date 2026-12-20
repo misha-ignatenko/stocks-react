@@ -19,7 +19,6 @@ Meteor.publish(null, function () {
                       username: 1,
                       premium: 1,
                       lastModified: 1,
-                      showDataImportsTab: 1,
                   },
               },
           )

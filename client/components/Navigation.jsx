@@ -9,10 +9,8 @@ import AccountsUIWrapper from "./AccountsUIWrapper.jsx";
 function Navigation() {
     const [isPremium, setIsPremium] = useState(false);
 
-    const { showDataImportsTab, userId, loggingIn } = useTracker(() => {
-        const user = Meteor.user({ fields: { showDataImportsTab: 1 } });
+    const { userId, loggingIn } = useTracker(() => {
         return {
-            showDataImportsTab: user?.showDataImportsTab,
             userId: Meteor.userId(),
             loggingIn: Meteor.loggingIn(),
         };
@@ -59,13 +57,7 @@ function Navigation() {
             ) : null}
             <NavLink to="/contact" style={activeStyle}>
                 Contact
-            </NavLink>{" "}
-            |{" "}
-            {showDataImportsTab ? (
-                <NavLink to="/dataImports" style={activeStyle}>
-                    Data Imports
-                </NavLink>
-            ) : null}
+            </NavLink>
         </div>
     );
 }

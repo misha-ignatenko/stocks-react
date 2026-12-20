@@ -909,7 +909,6 @@ Accounts.onCreateUser(function (options, user) {
     //set premium to false no matter what
     _createdUser.premium = false;
     _createdUser.permissions = {};
-    _createdUser.showDataImportsTab = false;
 
     return _createdUser;
 });

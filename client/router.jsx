@@ -4,7 +4,6 @@ import { Routes, Route, BrowserRouter } from "react-router";
 import { Meteor } from "meteor/meteor";
 
 import IndividualStock from "../client/components/IndividualStock.jsx";
-import DataImportsMain from "./components/dataImports/DataImportsMain.jsx";
 import { UpcomingEarningsReleases } from "./components/UpcomingEarningsReleases.jsx";
 import { EarningsReleasesForSymbol } from "./components/EarningsReleasesForSymbol.jsx";
 import Contact from "./components/Contact.jsx";
@@ -30,7 +29,6 @@ Meteor.startup(() => {
                         element={<EarningsReleasesForSymbol />}
                     />
                     <Route path="/contact" element={<Contact />} />
-                    <Route path="/dataImports" element={<DataImportsMain />} />
                 </Routes>
             </div>
         </BrowserRouter>
